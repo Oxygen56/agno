@@ -49,15 +49,11 @@ from agno.os.schema import (
 )
 from agno.os.settings import AgnoAPISettings
 from agno.os.utils import (
-    classify_upload_file,
     find_factory_by_id,
     format_sse_event,
     get_agent_by_id,
     get_request_kwargs,
-    process_audio,
-    process_document,
-    process_image,
-    process_video,
+    process_media_uploads,
     resolve_agent,
 )
 from agno.registry import Registry
@@ -628,48 +624,7 @@ def get_agent_router(
             log_debug("Creating new session")
             session_id = str(uuid4())
 
-        base64_images: List[Image] = []
-        base64_audios: List[Audio] = []
-        base64_videos: List[Video] = []
-        input_files: List[FileMedia] = []
-
-        if files:
-            for file in files:
-                file_category = classify_upload_file(file)
-                if file_category == "image":
-                    try:
-                        base64_image = process_image(file)
-                        base64_images.append(base64_image)
-                    except Exception as e:
-                        log_error(f"Error processing image {file.filename}: {str(e)}")
-                        continue
-                elif file_category == "audio":
-                    try:
-                        audio = process_audio(file)
-                        base64_audios.append(audio)
-                    except Exception as e:
-                        log_error(
-                            f"Error processing audio {file.filename} with content type {file.content_type}: {str(e)}"
-                        )
-                        continue
-                elif file_category == "video":
-                    try:
-                        base64_video = process_video(file)
-                        base64_videos.append(base64_video)
-                    except Exception as e:
-                        log_error(f"Error processing video {file.filename}: {str(e)}")
-                        continue
-                elif file_category == "document":
-                    # Process document files
-                    try:
-                        input_file = process_document(file)
-                        if input_file is not None:
-                            input_files.append(input_file)
-                    except Exception as e:
-                        log_error(f"Error processing file {file.filename}: {str(e)}")
-                        continue
-                else:
-                    raise HTTPException(status_code=400, detail="Unsupported file type")
+        media_uploads = process_media_uploads(files)
 
         # Extract auth token for remote agents
         auth_token = get_auth_token_from_request(request)
@@ -689,10 +644,10 @@ def get_agent_router(
                         message,
                         session_id=session_id,
                         user_id=user_id,
-                        images=base64_images if base64_images else None,
-                        audio=base64_audios if base64_audios else None,
-                        videos=base64_videos if base64_videos else None,
-                        files=input_files if input_files else None,
+                        images=media_uploads.images or None,
+                        audio=media_uploads.audio or None,
+                        videos=media_uploads.videos or None,
+                        files=media_uploads.files or None,
                         background_tasks=background_tasks,
                         auth_token=auth_token,
                         **kwargs,
@@ -712,10 +667,10 @@ def get_agent_router(
                     input=message,
                     session_id=session_id,
                     user_id=user_id,
-                    images=base64_images if base64_images else None,
-                    audio=base64_audios if base64_audios else None,
-                    videos=base64_videos if base64_videos else None,
-                    files=input_files if input_files else None,
+                    images=media_uploads.images or None,
+                    audio=media_uploads.audio or None,
+                    videos=media_uploads.videos or None,
+                    files=media_uploads.files or None,
                     stream=False,
                     background=True,
                     **kwargs,
@@ -737,10 +692,10 @@ def get_agent_router(
                     message,
                     session_id=session_id,
                     user_id=user_id,
-                    images=base64_images if base64_images else None,
-                    audio=base64_audios if base64_audios else None,
-                    videos=base64_videos if base64_videos else None,
-                    files=input_files if input_files else None,
+                    images=media_uploads.images or None,
+                    audio=media_uploads.audio or None,
+                    videos=media_uploads.videos or None,
+                    files=media_uploads.files or None,
                     background_tasks=background_tasks,
                     auth_token=auth_token,
                     **kwargs,
@@ -759,10 +714,10 @@ def get_agent_router(
                         input=message,
                         session_id=session_id,
                         user_id=user_id,
-                        images=base64_images if base64_images else None,
-                        audio=base64_audios if base64_audios else None,
-                        videos=base64_videos if base64_videos else None,
-                        files=input_files if input_files else None,
+                        images=media_uploads.images or None,
+                        audio=media_uploads.audio or None,
+                        videos=media_uploads.videos or None,
+                        files=media_uploads.files or None,
                         stream=False,
                         background_tasks=background_tasks,
                         **kwargs,

@@ -5,13 +5,18 @@ from datetime import datetime, timezone
 from typing import Optional
 
 import pytest
+from fastapi import HTTPException
 from starlette.datastructures import Headers, UploadFile
 
-from agno.media import File
+from agno.media import Audio, File, Image, Video
 from agno.os.utils import (
     DOCUMENT_MIME_TYPES,
     classify_upload_file,
+    process_audio,
     process_document,
+    process_image,
+    process_media_uploads,
+    process_video,
     to_utc_datetime,
 )
 
@@ -147,6 +152,18 @@ class TestClassifyUploadFile:
     def test_routes_known_media_content_types(self, content_type, filename, expected):
         assert classify_upload_file(_make_upload_file(filename, content_type)) == expected
 
+    @pytest.mark.parametrize(
+        "content_type, filename, expected",
+        [
+            ("IMAGE/PNG; charset=binary", "img.png", "image"),
+            ("Audio/MPEG; codecs=mp3", "clip.mp3", "audio"),
+            ("Video/MP4; codecs=h264", "movie.mp4", "video"),
+            ("Text/Markdown; charset=utf-8", "README.md", "document"),
+        ],
+    )
+    def test_routes_normalized_content_types(self, content_type, filename, expected):
+        assert classify_upload_file(_make_upload_file(filename, content_type)) == expected
+
     @pytest.mark.parametrize("filename, content_type", DOCUMENT_FORMATS)
     def test_all_document_content_types_route_to_document(self, filename, content_type):
         assert classify_upload_file(_make_upload_file(filename, content_type)) == "document"
@@ -156,6 +173,19 @@ class TestClassifyUploadFile:
     def test_documents_fall_back_to_extension(self, filename, _content_type, ambiguous):
         """Browsers often send documents (e.g. .md, .pptx) as octet-stream/empty rather than the real MIME."""
         assert classify_upload_file(_make_upload_file(filename, ambiguous)) == "document"
+
+    @pytest.mark.parametrize(
+        "filename, expected",
+        [
+            ("PHOTO.JPG", "image"),
+            ("track.MP3", "audio"),
+            ("clip.MOV", "video"),
+            ("Report.Final.PDF", "document"),
+        ],
+    )
+    @pytest.mark.parametrize("ambiguous", ["application/octet-stream", "APPLICATION/OCTET-STREAM", "", None])
+    def test_media_falls_back_to_case_insensitive_extension(self, filename, expected, ambiguous):
+        assert classify_upload_file(_make_upload_file(filename, ambiguous)) == expected
 
     def test_markdown_alternate_extension(self):
         assert classify_upload_file(_make_upload_file("README.markdown", "application/octet-stream")) == "document"
@@ -190,10 +220,56 @@ class TestProcessDocument:
         assert result.format == filename.rsplit(".", 1)[-1]
 
     def test_empty_file_raises(self):
-        from fastapi import HTTPException
-
         with pytest.raises(HTTPException) as exc_info:
             process_document(_make_upload_file("notes.md", "text/markdown", b""))
+        assert exc_info.value.status_code == 400
+
+    def test_normalizes_mime_type(self):
+        result = process_document(_make_upload_file("notes.md", "Text/Markdown; charset=utf-8", b"data"))
+        assert result is not None
+        assert result.mime_type == "text/markdown"
+
+
+class TestProcessMedia:
+    @pytest.mark.parametrize(
+        "processor, filename, content_type, expected_mime_type",
+        [
+            (process_image, "PHOTO.JPG", "APPLICATION/OCTET-STREAM", "image/jpeg"),
+            (process_audio, "track.MP3", "application/octet-stream", "audio/mpeg"),
+            (process_video, "clip.MOV", "", "video/quicktime"),
+            (process_image, "photo.png", "IMAGE/PNG; charset=binary", "image/png"),
+        ],
+    )
+    def test_processors_resolve_canonical_mime_type(self, processor, filename, content_type, expected_mime_type):
+        result = processor(_make_upload_file(filename, content_type, b"data"))
+        assert result.mime_type == expected_mime_type
+
+    def test_process_media_uploads_returns_grouped_media(self):
+        result = process_media_uploads(
+            [
+                _make_upload_file("PHOTO.JPG", "application/octet-stream", b"img"),
+                _make_upload_file("track.MP3", "application/octet-stream", b"audio"),
+                _make_upload_file("clip.MOV", "application/octet-stream", b"video"),
+                _make_upload_file("Report.Final.PDF", "APPLICATION/OCTET-STREAM", b"pdf"),
+            ]
+        )
+
+        assert [image.mime_type for image in result.images] == ["image/jpeg"]
+        assert [audio.mime_type for audio in result.audio] == ["audio/mpeg"]
+        assert [video.mime_type for video in result.videos] == ["video/quicktime"]
+        assert [file.mime_type for file in result.files] == ["application/pdf"]
+
+    def test_process_media_uploads_rejects_unsupported_file(self):
+        with pytest.raises(HTTPException) as exc_info:
+            process_media_uploads([_make_upload_file("archive.zip", "application/zip", b"data")])
+
+        assert exc_info.value.status_code == 400
+        assert exc_info.value.detail == "Unsupported file type"
+
+    def test_process_media_uploads_rejects_empty_file(self):
+        with pytest.raises(HTTPException) as exc_info:
+            process_media_uploads([_make_upload_file("empty.png", "image/png", b"")])
+
         assert exc_info.value.status_code == 400
 
 
@@ -213,3 +289,23 @@ class TestDocumentMimeTypesConsistency:
         for mime_type in DOCUMENT_MIME_TYPES:
             # Should not raise.
             File(content=b"data", mime_type=mime_type)
+
+    def test_filemedia_normalizes_mime_type(self):
+        assert File(content=b"data", mime_type="TEXT/PLAIN; charset=utf-8").mime_type == "text/plain"
+
+
+class TestMediaValidationSourceOfTruth:
+    @pytest.mark.parametrize(
+        "media_cls, filename, mime_type",
+        [
+            (Image, "photo.jpg", "image/jpeg"),
+            (Audio, "track.mp3", "audio/mpeg"),
+            (Video, "clip.mov", "video/quicktime"),
+            (File, "notes.md", "text/markdown"),
+        ],
+    )
+    def test_media_classes_resolve_extensions_and_mime_types(self, media_cls, filename, mime_type):
+        extension = filename.rsplit(".", 1)[-1]
+
+        assert media_cls.mime_type_for_extension(extension) == mime_type
+        assert media_cls.supports_mime_type(mime_type.upper()) is True

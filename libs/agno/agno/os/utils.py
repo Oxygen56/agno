@@ -1,4 +1,5 @@
 import json
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Type, Union
 
@@ -18,7 +19,7 @@ from agno.factory import (
     RequestContext,
 )
 from agno.knowledge.knowledge import Knowledge
-from agno.media import Audio, Image, Video
+from agno.media import Audio, Image, Video, normalize_mime_type
 from agno.media import File as FileMedia
 from agno.models.message import Message
 from agno.os.config import AgentOSConfig
@@ -500,136 +501,37 @@ def extract_input_media(run_dict: Dict[str, Any]) -> Dict[str, Any]:
     return input_media
 
 
-# Supported MIME types per media category, used to route uploaded files to the
-# correct processor. Keep these aligned with `File.valid_mime_types()` in agno.media
-# for document types.
-IMAGE_MIME_TYPES = {
-    "image/png",
-    "image/jpeg",
-    "image/jpg",
-    "image/gif",
-    "image/webp",
-    "image/bmp",
-    "image/tiff",
-    "image/tif",
-    "image/avif",
-    "image/heic",
-    "image/heif",
-}
+# Backwards-compatible exports for callers/tests that import supported upload MIME types
+# from agno.os.utils. The source of truth now lives with the media classes.
+IMAGE_MIME_TYPES = set(Image.valid_mime_types())
+AUDIO_MIME_TYPES = set(Audio.valid_mime_types())
+VIDEO_MIME_TYPES = set(Video.valid_mime_types())
+DOCUMENT_MIME_TYPES = set(FileMedia.valid_mime_types())
 
-AUDIO_MIME_TYPES = {
-    "audio/wav",
-    "audio/wave",
-    "audio/mp3",
-    "audio/mpeg",
-    "audio/ogg",
-    "audio/mp4",
-    "audio/m4a",
-    "audio/aac",
-    "audio/flac",
-}
-
-VIDEO_MIME_TYPES = {
-    "video/x-flv",
-    "video/quicktime",
-    "video/mpeg",
-    "video/mpegs",
-    "video/mpgs",
-    "video/mpg",
-    "video/mp4",
-    "video/webm",
-    "video/wmv",
-    "video/3gpp",
-}
-
-# NOTE: Keep this in sync with `File.valid_mime_types()` in agno.media. Every type here must
-# be valid there, or the upload returns 200 but the file is silently dropped during FileMedia
-# construction. Office binary/OOXML formats (.doc, .docx, .ppt, .pptx, .xls, .xlsx) are accepted
-# at upload, but not all model providers support them as raw input - Anthropic and Gemini, for
-# example, 400 on PowerPoint. Those uploads succeed here and fail later with a provider error.
-DOCUMENT_MIME_TYPES = {
-    "application/pdf",
-    "application/json",
-    "application/x-javascript",
-    # Office Open XML (modern Office formats)
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",  # .docx
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation",  # .pptx
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",  # .xlsx
-    # Legacy binary Office formats
-    "application/msword",  # .doc
-    "application/vnd.ms-powerpoint",  # .ppt
-    "application/vnd.ms-excel",  # .xls
-    "application/vnd.ms-outlook",  # .msg
-    "text/javascript",
-    "application/x-python",
-    "text/x-python",
-    "text/plain",
-    "text/html",
-    "text/css",
-    "text/markdown",
-    "text/csv",
-    "text/xml",
-    "text/rtf",
-}
-
-# Fallback mapping from file extension to media category. Used when the browser sends a
-# missing or ambiguous content type (e.g. `application/octet-stream` or empty for `.md`
-# and `.pptx`, which are not in every OS MIME registry).
 EXTENSION_CATEGORY: Dict[str, str] = {
-    # documents
-    "pdf": "document",
-    "json": "document",
-    "js": "document",
-    "docx": "document",
-    "doc": "document",
-    "pptx": "document",
-    "ppt": "document",
-    "xlsx": "document",
-    "xls": "document",
-    "msg": "document",
-    "py": "document",
-    "txt": "document",
-    "html": "document",
-    "htm": "document",
-    "css": "document",
-    "md": "document",
-    "markdown": "document",
-    "csv": "document",
-    "xml": "document",
-    "rtf": "document",
-    # images
-    "png": "image",
-    "jpg": "image",
-    "jpeg": "image",
-    "gif": "image",
-    "webp": "image",
-    "bmp": "image",
-    "tiff": "image",
-    "tif": "image",
-    "avif": "image",
-    "heic": "image",
-    "heif": "image",
-    # audio
-    "wav": "audio",
-    "mp3": "audio",
-    "ogg": "audio",
-    "m4a": "audio",
-    "aac": "audio",
-    "flac": "audio",
-    # video
-    "flv": "video",
-    "mov": "video",
-    "mpeg": "video",
-    "mpg": "video",
-    "mp4": "video",
-    "webm": "video",
-    "wmv": "video",
-    "3gp": "video",
+    **{extension: "document" for extension in FileMedia.valid_extensions()},
+    **{extension: "image" for extension in Image.valid_extensions()},
+    **{extension: "audio" for extension in Audio.valid_extensions()},
+    **{extension: "video" for extension in Video.valid_extensions()},
 }
 
 # Content types that are too generic to classify on their own; fall back to the
 # file extension for these.
 _AMBIGUOUS_CONTENT_TYPES = {None, "", "application/octet-stream"}
+
+
+@dataclass
+class ProcessedMediaUploads:
+    images: List[Image]
+    audio: List[Audio]
+    videos: List[Video]
+    files: List[FileMedia]
+
+
+def _upload_extension(file: UploadFile) -> Optional[str]:
+    if file.filename and "." in file.filename:
+        return file.filename.rsplit(".", 1)[-1].lower()
+    return None
 
 
 def classify_upload_file(file: UploadFile) -> Optional[str]:
@@ -639,20 +541,19 @@ def classify_upload_file(file: UploadFile) -> Optional[str]:
     to be useful (common for `.md` and `.pptx` uploaded from browsers), falls back to the
     filename extension. Returns None if the file type is not supported.
     """
-    content_type = file.content_type
-    if content_type in IMAGE_MIME_TYPES:
+    content_type = normalize_mime_type(file.content_type)
+    if Image.supports_mime_type(content_type):
         return "image"
-    if content_type in AUDIO_MIME_TYPES:
+    if Audio.supports_mime_type(content_type):
         return "audio"
-    if content_type in VIDEO_MIME_TYPES:
+    if Video.supports_mime_type(content_type):
         return "video"
-    if content_type in DOCUMENT_MIME_TYPES:
+    if FileMedia.supports_mime_type(content_type):
         return "document"
 
     # Fall back to the file extension for ambiguous/missing content types.
-    if content_type in _AMBIGUOUS_CONTENT_TYPES and file.filename and "." in file.filename:
-        extension = file.filename.rsplit(".", 1)[-1].lower()
-        return EXTENSION_CATEGORY.get(extension)
+    if content_type in _AMBIGUOUS_CONTENT_TYPES:
+        return EXTENSION_CATEGORY.get(_upload_extension(file) or "")
 
     return None
 
@@ -661,47 +562,33 @@ def process_image(file: UploadFile) -> Image:
     content = file.file.read()
     if not content:
         raise HTTPException(status_code=400, detail="Empty file")
-    return Image(content=content, format=extract_format(file), mime_type=file.content_type)
+    return Image(content=content, format=extract_format(file), mime_type=_resolve_media_mime_type(file, Image))
 
 
 def process_audio(file: UploadFile) -> Audio:
     content = file.file.read()
     if not content:
         raise HTTPException(status_code=400, detail="Empty file")
-    return Audio(content=content, format=extract_format(file), mime_type=file.content_type)
+    return Audio(content=content, format=extract_format(file), mime_type=_resolve_media_mime_type(file, Audio))
 
 
 def process_video(file: UploadFile) -> Video:
     content = file.file.read()
     if not content:
         raise HTTPException(status_code=400, detail="Empty file")
-    return Video(content=content, format=extract_format(file), mime_type=file.content_type)
+    return Video(content=content, format=extract_format(file), mime_type=_resolve_media_mime_type(file, Video))
 
 
-# Map document file extensions to their canonical MIME type, used to recover a valid
-# mime_type when the browser sends a missing or generic content type (e.g. `.md`).
-_DOCUMENT_EXTENSION_MIME: Dict[str, str] = {
-    "pdf": "application/pdf",
-    "json": "application/json",
-    "js": "text/javascript",
-    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "doc": "application/msword",
-    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    "ppt": "application/vnd.ms-powerpoint",
-    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "xls": "application/vnd.ms-excel",
-    "msg": "application/vnd.ms-outlook",
-    "py": "text/x-python",
-    "txt": "text/plain",
-    "html": "text/html",
-    "htm": "text/html",
-    "css": "text/css",
-    "md": "text/markdown",
-    "markdown": "text/markdown",
-    "csv": "text/csv",
-    "xml": "text/xml",
-    "rtf": "text/rtf",
-}
+def _resolve_media_mime_type(file: UploadFile, media_cls: Type[Union[Image, Audio, Video]]) -> Optional[str]:
+    content_type = normalize_mime_type(file.content_type)
+    if media_cls.supports_mime_type(content_type):
+        return content_type
+    if content_type not in _AMBIGUOUS_CONTENT_TYPES:
+        return content_type
+
+    extension = _upload_extension(file)
+    resolved_mime_type = media_cls.mime_type_for_extension(extension)
+    return resolved_mime_type if resolved_mime_type is not None else content_type
 
 
 def _resolve_document_mime_type(file: UploadFile) -> Optional[str]:
@@ -711,12 +598,13 @@ def _resolve_document_mime_type(file: UploadFile) -> Optional[str]:
     documents with ambiguous content types (e.g. `.md` sent as octet-stream) still get a
     mime_type accepted by `FileMedia`.
     """
-    if file.content_type and file.content_type in DOCUMENT_MIME_TYPES:
-        return file.content_type
-    if file.filename and "." in file.filename:
-        extension = file.filename.rsplit(".", 1)[-1].lower()
-        return _DOCUMENT_EXTENSION_MIME.get(extension)
-    return file.content_type
+    content_type = normalize_mime_type(file.content_type)
+    if FileMedia.supports_mime_type(content_type):
+        return content_type
+    extension = _upload_extension(file)
+    if extension is not None:
+        return FileMedia.mime_type_for_extension(extension)
+    return content_type
 
 
 def process_document(file: UploadFile) -> Optional[FileMedia]:
@@ -732,6 +620,31 @@ def process_document(file: UploadFile) -> Optional[FileMedia]:
         format=extract_format(file),
         mime_type=_resolve_document_mime_type(file),
     )
+
+
+def process_media_uploads(files: Optional[Sequence[UploadFile]]) -> ProcessedMediaUploads:
+    """Process multipart uploads into media objects shared by AgentOS agent/team routers."""
+    uploads = ProcessedMediaUploads(images=[], audio=[], videos=[], files=[])
+
+    if not files:
+        return uploads
+
+    for file in files:
+        file_category = classify_upload_file(file)
+        if file_category == "image":
+            uploads.images.append(process_image(file))
+        elif file_category == "audio":
+            uploads.audio.append(process_audio(file))
+        elif file_category == "video":
+            uploads.videos.append(process_video(file))
+        elif file_category == "document":
+            document_file = process_document(file)
+            if document_file is not None:
+                uploads.files.append(document_file)
+        else:
+            raise HTTPException(status_code=400, detail="Unsupported file type")
+
+    return uploads
 
 
 def extract_format(file: UploadFile) -> Optional[str]:

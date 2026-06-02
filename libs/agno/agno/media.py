@@ -8,6 +8,145 @@ from pydantic import BaseModel, field_validator, model_validator
 from agno.utils.log import log_error
 
 
+IMAGE_MIME_TYPES = {
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/gif",
+    "image/webp",
+    "image/bmp",
+    "image/tiff",
+    "image/tif",
+    "image/avif",
+    "image/heic",
+    "image/heif",
+}
+
+IMAGE_EXTENSIONS = {
+    "png",
+    "jpg",
+    "jpeg",
+    "gif",
+    "webp",
+    "bmp",
+    "tiff",
+    "tif",
+    "avif",
+    "heic",
+    "heif",
+}
+
+IMAGE_EXTENSION_MIME: Dict[str, str] = {
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "gif": "image/gif",
+    "webp": "image/webp",
+    "bmp": "image/bmp",
+    "tiff": "image/tiff",
+    "tif": "image/tiff",
+    "avif": "image/avif",
+    "heic": "image/heic",
+    "heif": "image/heif",
+}
+
+AUDIO_MIME_TYPES = {
+    "audio/wav",
+    "audio/wave",
+    "audio/mp3",
+    "audio/mpeg",
+    "audio/ogg",
+    "audio/mp4",
+    "audio/m4a",
+    "audio/aac",
+    "audio/flac",
+}
+
+AUDIO_EXTENSIONS = {
+    "wav",
+    "mp3",
+    "ogg",
+    "m4a",
+    "aac",
+    "flac",
+}
+
+AUDIO_EXTENSION_MIME: Dict[str, str] = {
+    "wav": "audio/wav",
+    "mp3": "audio/mpeg",
+    "ogg": "audio/ogg",
+    "m4a": "audio/m4a",
+    "aac": "audio/aac",
+    "flac": "audio/flac",
+}
+
+VIDEO_MIME_TYPES = {
+    "video/x-flv",
+    "video/quicktime",
+    "video/mpeg",
+    "video/mpegs",
+    "video/mpgs",
+    "video/mpg",
+    "video/mp4",
+    "video/webm",
+    "video/wmv",
+    "video/3gpp",
+}
+
+VIDEO_EXTENSIONS = {
+    "flv",
+    "mov",
+    "mpeg",
+    "mpg",
+    "mp4",
+    "webm",
+    "wmv",
+    "3gp",
+}
+
+VIDEO_EXTENSION_MIME: Dict[str, str] = {
+    "flv": "video/x-flv",
+    "mov": "video/quicktime",
+    "mpeg": "video/mpeg",
+    "mpg": "video/mpg",
+    "mp4": "video/mp4",
+    "webm": "video/webm",
+    "wmv": "video/wmv",
+    "3gp": "video/3gpp",
+}
+
+DOCUMENT_EXTENSION_MIME: Dict[str, str] = {
+    "pdf": "application/pdf",
+    "json": "application/json",
+    "js": "text/javascript",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "doc": "application/msword",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "ppt": "application/vnd.ms-powerpoint",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "xls": "application/vnd.ms-excel",
+    "msg": "application/vnd.ms-outlook",
+    "py": "text/x-python",
+    "txt": "text/plain",
+    "html": "text/html",
+    "htm": "text/html",
+    "css": "text/css",
+    "md": "text/markdown",
+    "markdown": "text/markdown",
+    "csv": "text/csv",
+    "xml": "text/xml",
+    "rtf": "text/rtf",
+}
+
+
+def normalize_mime_type(mime_type: Optional[str]) -> Optional[str]:
+    if mime_type is None:
+        return None
+
+    normalized_mime_type = mime_type.split(";", 1)[0].strip().lower()
+    return normalized_mime_type or ""
+
+
 class Image(BaseModel):
     """Unified Image class for all use cases (input, output, artifacts)"""
 
@@ -30,6 +169,24 @@ class Image(BaseModel):
     original_prompt: Optional[str] = None  # Original generation prompt
     revised_prompt: Optional[str] = None  # Revised generation prompt
     alt_text: Optional[str] = None  # Alt text description
+
+    @classmethod
+    def valid_mime_types(cls) -> List[str]:
+        return sorted(IMAGE_MIME_TYPES)
+
+    @classmethod
+    def valid_extensions(cls) -> List[str]:
+        return sorted(IMAGE_EXTENSIONS)
+
+    @classmethod
+    def supports_mime_type(cls, mime_type: Optional[str]) -> bool:
+        return normalize_mime_type(mime_type) in IMAGE_MIME_TYPES
+
+    @classmethod
+    def mime_type_for_extension(cls, extension: Optional[str]) -> Optional[str]:
+        if extension is None:
+            return None
+        return IMAGE_EXTENSION_MIME.get(extension.lower())
 
     @model_validator(mode="before")
     def validate_and_normalize_content(cls, data: Any):
@@ -148,6 +305,24 @@ class Audio(BaseModel):
     # Output-specific fields (from LLMs)
     transcript: Optional[str] = None  # Text transcript of audio
     expires_at: Optional[int] = None  # Expiration timestamp for temporary URLs
+
+    @classmethod
+    def valid_mime_types(cls) -> List[str]:
+        return sorted(AUDIO_MIME_TYPES)
+
+    @classmethod
+    def valid_extensions(cls) -> List[str]:
+        return sorted(AUDIO_EXTENSIONS)
+
+    @classmethod
+    def supports_mime_type(cls, mime_type: Optional[str]) -> bool:
+        return normalize_mime_type(mime_type) in AUDIO_MIME_TYPES
+
+    @classmethod
+    def mime_type_for_extension(cls, extension: Optional[str]) -> Optional[str]:
+        if extension is None:
+            return None
+        return AUDIO_EXTENSION_MIME.get(extension.lower())
 
     @model_validator(mode="before")
     def validate_and_normalize_content(cls, data: Any):
@@ -280,6 +455,24 @@ class Video(BaseModel):
     eta: Optional[str] = None  # Estimated time for generation
     original_prompt: Optional[str] = None
     revised_prompt: Optional[str] = None
+
+    @classmethod
+    def valid_mime_types(cls) -> List[str]:
+        return sorted(VIDEO_MIME_TYPES)
+
+    @classmethod
+    def valid_extensions(cls) -> List[str]:
+        return sorted(VIDEO_EXTENSIONS)
+
+    @classmethod
+    def supports_mime_type(cls, mime_type: Optional[str]) -> bool:
+        return normalize_mime_type(mime_type) in VIDEO_MIME_TYPES
+
+    @classmethod
+    def mime_type_for_extension(cls, extension: Optional[str]) -> Optional[str]:
+        if extension is None:
+            return None
+        return VIDEO_EXTENSION_MIME.get(extension.lower())
 
     @model_validator(mode="before")
     def validate_and_normalize_content(cls, data: Any):
@@ -415,17 +608,16 @@ class File(BaseModel):
     @classmethod
     def validate_mime_type(cls, v):
         """Validate that the mime_type is one of the allowed types."""
-        if v is not None and v not in cls.valid_mime_types():
+        normalized_mime_type = normalize_mime_type(v)
+        if normalized_mime_type is not None and normalized_mime_type not in cls.valid_mime_types():
             raise ValueError(f"Invalid MIME type: {v}. Must be one of: {cls.valid_mime_types()}")
-        return v
+        return normalized_mime_type
 
     @classmethod
     def valid_mime_types(cls) -> List[str]:
-        # NOTE: Keep this in sync with `DOCUMENT_MIME_TYPES` in agno.os.utils. Every MIME type
-        # the upload routers accept must be valid here, otherwise FileMedia construction fails
-        # and the file is silently dropped. Not all of these are accepted by every model
-        # provider (e.g. Anthropic/Gemini reject Office binary formats); those fail at the
-        # model with a provider error rather than being dropped at upload.
+        # Not all of these are accepted by every model provider (e.g. Anthropic/Gemini
+        # reject Office binary formats); those fail at the model with a provider error
+        # rather than being dropped at upload.
         return [
             "application/pdf",
             "application/json",
@@ -450,6 +642,20 @@ class File(BaseModel):
             "text/xml",
             "text/rtf",
         ]
+
+    @classmethod
+    def valid_extensions(cls) -> List[str]:
+        return sorted(DOCUMENT_EXTENSION_MIME)
+
+    @classmethod
+    def supports_mime_type(cls, mime_type: Optional[str]) -> bool:
+        return normalize_mime_type(mime_type) in cls.valid_mime_types()
+
+    @classmethod
+    def mime_type_for_extension(cls, extension: Optional[str]) -> Optional[str]:
+        if extension is None:
+            return None
+        return DOCUMENT_EXTENSION_MIME.get(extension.lower())
 
     @classmethod
     def from_base64(

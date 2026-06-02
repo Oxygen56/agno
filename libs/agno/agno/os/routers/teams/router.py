@@ -45,15 +45,11 @@ from agno.os.schema import (
 )
 from agno.os.settings import AgnoAPISettings
 from agno.os.utils import (
-    classify_upload_file,
     find_factory_by_id,
     format_sse_event,
     get_request_kwargs,
     get_team_by_id,
-    process_audio,
-    process_document,
-    process_image,
-    process_video,
+    process_media_uploads,
     resolve_team,
 )
 from agno.registry import Registry
@@ -633,41 +629,7 @@ def get_team_router(
             logger.debug("Creating new session")
             session_id = str(uuid4())
 
-        base64_images: List[Image] = []
-        base64_audios: List[Audio] = []
-        base64_videos: List[Video] = []
-        document_files: List[FileMedia] = []
-
-        if files:
-            for file in files:
-                file_category = classify_upload_file(file)
-                if file_category == "image":
-                    try:
-                        base64_image = process_image(file)
-                        base64_images.append(base64_image)
-                    except Exception:
-                        logger.exception(f"Error processing image {file.filename}")
-                        continue
-                elif file_category == "audio":
-                    try:
-                        base64_audio = process_audio(file)
-                        base64_audios.append(base64_audio)
-                    except Exception:
-                        logger.exception(f"Error processing audio {file.filename}")
-                        continue
-                elif file_category == "video":
-                    try:
-                        base64_video = process_video(file)
-                        base64_videos.append(base64_video)
-                    except Exception:
-                        logger.exception(f"Error processing video {file.filename}")
-                        continue
-                elif file_category == "document":
-                    document_file = process_document(file)
-                    if document_file is not None:
-                        document_files.append(document_file)
-                else:
-                    raise HTTPException(status_code=400, detail="Unsupported file type")
+        media_uploads = process_media_uploads(files)
 
         # Extract auth token for remote teams
         auth_token = get_auth_token_from_request(request)
@@ -687,10 +649,10 @@ def get_team_router(
                         message,
                         session_id=session_id,
                         user_id=user_id,
-                        images=base64_images if base64_images else None,
-                        audio=base64_audios if base64_audios else None,
-                        videos=base64_videos if base64_videos else None,
-                        files=document_files if document_files else None,
+                        images=media_uploads.images or None,
+                        audio=media_uploads.audio or None,
+                        videos=media_uploads.videos or None,
+                        files=media_uploads.files or None,
                         background_tasks=background_tasks,
                         auth_token=auth_token,
                         **kwargs,
@@ -708,10 +670,10 @@ def get_team_router(
                 input=message,
                 session_id=session_id,
                 user_id=user_id,
-                images=base64_images if base64_images else None,
-                audio=base64_audios if base64_audios else None,
-                videos=base64_videos if base64_videos else None,
-                files=document_files if document_files else None,
+                images=media_uploads.images or None,
+                audio=media_uploads.audio or None,
+                videos=media_uploads.videos or None,
+                files=media_uploads.files or None,
                 stream=False,
                 background=True,
                 **kwargs,
@@ -732,10 +694,10 @@ def get_team_router(
                     message,
                     session_id=session_id,
                     user_id=user_id,
-                    images=base64_images if base64_images else None,
-                    audio=base64_audios if base64_audios else None,
-                    videos=base64_videos if base64_videos else None,
-                    files=document_files if document_files else None,
+                    images=media_uploads.images or None,
+                    audio=media_uploads.audio or None,
+                    videos=media_uploads.videos or None,
+                    files=media_uploads.files or None,
                     background_tasks=background_tasks,
                     auth_token=auth_token,
                     **kwargs,
@@ -752,10 +714,10 @@ def get_team_router(
                     input=message,
                     session_id=session_id,
                     user_id=user_id,
-                    images=base64_images if base64_images else None,
-                    audio=base64_audios if base64_audios else None,
-                    videos=base64_videos if base64_videos else None,
-                    files=document_files if document_files else None,
+                    images=media_uploads.images or None,
+                    audio=media_uploads.audio or None,
+                    videos=media_uploads.videos or None,
+                    files=media_uploads.files or None,
                     stream=False,
                     background_tasks=background_tasks,
                     **kwargs,
